@@ -17,21 +17,27 @@ struct SettingsView: View {
         TabView(selection: $selectedTab) {
             Tab(L.t("tab.general"), systemImage: "macwindow", value: "general") {
                 GeneralTab(viewModel: viewModel)
+                    .updateBanner(viewModel.updateChecker, openUpdates: { selectedTab = "pomoppi" })
             }
             Tab(L.t("tab.pomodoro"), systemImage: "timer", value: "rhythm") {
                 PomodoroTab(viewModel: viewModel)
+                    .updateBanner(viewModel.updateChecker, openUpdates: { selectedTab = "pomoppi" })
             }
             Tab(L.t("tab.appearance"), systemImage: "paintpalette", value: "appearance") {
                 AppearanceTab(viewModel: viewModel)
+                    .updateBanner(viewModel.updateChecker, openUpdates: { selectedTab = "pomoppi" })
             }
             Tab(L.t("tab.keys"), systemImage: "keyboard", value: "keys") {
                 KeysTab(viewModel: viewModel)
+                    .updateBanner(viewModel.updateChecker, openUpdates: { selectedTab = "pomoppi" })
             }
-            Tab(L.t("tab.sound"), systemImage: "speaker.wave.2", value: "sound") {
-                SoundTab(viewModel: viewModel)
+            Tab(L.t("tab.sound"), systemImage: "bell", value: "sound") {
+                AlertsTab(viewModel: viewModel)
+                    .updateBanner(viewModel.updateChecker, openUpdates: { selectedTab = "pomoppi" })
             }
             Tab(L.t("tab.diary"), systemImage: "book.closed", value: "diary") {
                 DiaryTab(viewModel: viewModel)
+                    .updateBanner(viewModel.updateChecker, openUpdates: { selectedTab = "pomoppi" })
             }
             Tab(value: "pomoppi") {
                 PomoppiTab(viewModel: viewModel)
@@ -451,7 +457,6 @@ private struct GeneralTab: View {
         Form {
             Section(L.t("general.widget.header")) {
                 Toggle(L.t("general.widget.alwaysOnTop"), isOn: viewModel.binding(\.alwaysOnTop))
-                Toggle(L.t("general.widget.raiseOnEnd"), isOn: viewModel.binding(\.raiseOnEnd))
             }
             Section {
                 Toggle(L.t("general.trayIcon.reverseTrayClick"), isOn: viewModel.binding(\.reverseTrayClick))
@@ -464,6 +469,13 @@ private struct GeneralTab: View {
             }
             Section {
                 Toggle(L.t("general.startup.launchAtLogin"), isOn: viewModel.binding(\.launchAtLogin))
+                if viewModel.loginItemNeedsApproval {
+                    LabeledContent {
+                        Button(L.t("general.startup.openLoginItems"), action: LoginItem.openSystemSettings)
+                    } label: {
+                        Text(L.t("general.startup.needsApproval")).foregroundStyle(.secondary)
+                    }
+                }
                 Toggle(L.t("general.startup.startHidden"), isOn: viewModel.binding(\.startHidden))
             } header: {
                 Text(L.t("general.startup.header"))
@@ -604,6 +616,48 @@ private enum PomoppiTabIcon {
     }()
 }
 
+// "Pomoppi vX is available" above every tab but Pomoppi's own, which has the
+// Updates row. Update goes there, where the progress shows. Later hides it
+// until the next launch.
+private struct UpdateBanner: ViewModifier {
+    @ObservedObject var updateChecker: AppUpdateChecker
+    let openUpdates: () -> Void
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .top, spacing: 0) {
+            if case .updateAvailable(let tag, let pageURL, _) = updateChecker.latestResult,
+               updateChecker.installState == .idle, !updateChecker.bannerDismissed {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                    Text(L.t("updates.alert.title", tag))
+                    Button(L.t("pomoppi.whatsNew")) { NSWorkspace.shared.open(pageURL) }
+                        .buttonStyle(.link)
+                    Spacer()
+                    Button(L.t("updates.alert.later")) { updateChecker.bannerDismissed = true }
+                    Button(L.t("updates.update")) {
+                        openUpdates()
+                        updateChecker.requestUpdate()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                .padding(.horizontal, 20)
+                .padding(.bottom, 4)
+            }
+        }
+    }
+}
+
+private extension View {
+    func updateBanner(_ updateChecker: AppUpdateChecker, openUpdates: @escaping () -> Void) -> some View {
+        modifier(UpdateBanner(updateChecker: updateChecker, openUpdates: openUpdates))
+    }
+}
+
 // The Pomoppi tab's Updates section check-for-updates row.
 // `@ObservedObject` on updateChecker itself, not just viewModel: a
 // background check that resolves while the window is already open (or a
@@ -652,7 +706,7 @@ private struct UpdateStatusRow: View {
         case .failed(let failure):
             HStack(spacing: 8) {
                 Text(L.t("updates.failed", L.t("updates.failure.\(failure)", fallback: failure.clause))).foregroundStyle(.secondary)
-                Button(L.t("updates.tryAgain"), action: requestUpdate)
+                Button(L.t("updates.tryAgain"), action: updateChecker.requestUpdate)
                     .buttonStyle(.link)
                 if case .updateAvailable(_, let pageURL, _) = updateChecker.latestResult {
                     Button(L.t("updates.releasePage")) { NSWorkspace.shared.open(pageURL) }
@@ -669,7 +723,7 @@ private struct UpdateStatusRow: View {
         if case .updateAvailable(let tag, let pageURL, _) = updateChecker.latestResult, manualState != .checking {
             HStack(spacing: 8) {
                 Text(L.t("updates.available", tag)).foregroundStyle(.secondary)
-                Button(L.t("updates.update"), action: requestUpdate)
+                Button(L.t("updates.update"), action: updateChecker.requestUpdate)
                 Button(L.t("updates.releaseNotes")) { NSWorkspace.shared.open(pageURL) }
                     .buttonStyle(.link)
             }
@@ -687,21 +741,6 @@ private struct UpdateStatusRow: View {
                     .buttonStyle(.link)
             }
         }
-    }
-
-    // Installing quits Pomoppi (the pkg's postinstall relaunches it), and a
-    // phase cut short is never logged, so a running session asks first.
-    private func requestUpdate() {
-        if updateChecker.isSessionActive() {
-            NSApp.activate(ignoringOtherApps: true)
-            let alert = NSAlert()
-            alert.messageText = L.t("updates.sessionActive.title")
-            alert.informativeText = L.t("updates.sessionActive.message")
-            alert.addButton(withTitle: L.t("updates.sessionActive.updateNow"))
-            alert.addButton(withTitle: L.t("common.cancel"))
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-        }
-        updateChecker.startUpdate()
     }
 
     private static func bytes(_ count: Int64) -> String {
@@ -727,9 +766,11 @@ private struct UpdateStatusRow: View {
     }
 }
 
-// MARK: - Sound
+// MARK: - Alerts
 
-private struct SoundTab: View {
+// Everything that happens when a focus or break ends: the chime, the visual
+// ring, and the widget coming forward.
+private struct AlertsTab: View {
     @ObservedObject var viewModel: SettingsViewModel
 
     var body: some View {
@@ -775,6 +816,9 @@ private struct SoundTab: View {
                 Text(L.t("sound.ring.header"))
             } footer: {
                 Text(L.t("sound.ring.footer"))
+            }
+            Section(L.t("general.widget.header")) {
+                Toggle(L.t("general.widget.raiseOnEnd"), isOn: viewModel.binding(\.raiseOnEnd))
             }
         }
         .settingsForm()
@@ -837,12 +881,14 @@ private struct DiaryTab: View {
             }
             Section {
                 LabeledContent(L.t("diary.sync.folder")) {
-                    Text(folderDisplayPath)
-                        .foregroundStyle(viewModel.settings.diaryFolderPath.isEmpty ? .secondary : .primary)
-                        .lineLimit(1)
-                        .truncationMode(.head)
+                    HStack {
+                        Text(folderDisplayPath)
+                            .foregroundStyle(viewModel.settings.diaryFolderPath.isEmpty ? .secondary : .primary)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                        Button(L.t("diary.sync.choose")) { chooseFolder() }
+                    }
                 }
-                Button(L.t("diary.sync.choose")) { chooseFolder() }
                 Button(L.t("diary.sync.now")) { syncNow() }
                     .disabled(viewModel.settings.diaryFolderPath.isEmpty)
                 if let syncStatus {
@@ -871,8 +917,8 @@ private struct DiaryTab: View {
             Button(L.t("diary.history.eraseConfirm.button"), role: .destructive) {
                 Task {
                     await viewModel.sessionLogger.eraseAll()
-                    await refreshHistorySize()
-                    refreshCount()
+                    // Also refreshes this tab, through historyRevision.
+                    await MainActor.run { viewModel.onLogChanged() }
                 }
             }
         } message: {
@@ -1087,8 +1133,9 @@ private let widgetKeyBindings: [WidgetKeyBinding] = [
 private struct ShortcutRow: View {
     let action: ShortcutAction
     @ObservedObject var viewModel: SettingsViewModel
-    @State private var isRecording = false
     @State private var monitor: Any?
+
+    private var isRecording: Bool { viewModel.recordingShortcutID == action.id }
 
     // Shortcuts.display's own "Not set" is Core's English; the shell owns the
     // localized one.
@@ -1113,7 +1160,12 @@ private struct ShortcutRow: View {
                 }
             }
         }
+        // Another row took over (only one records at a time).
+        .onChange(of: isRecording) { if !isRecording { removeMonitor() } }
         .onDisappear(perform: stopRecording)
+        // Clicking away or closing the window: without this the hotkeys
+        // would stay off with nothing left to end the recording.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stopRecording() }
     }
 
     private func toggleRecording() {
@@ -1121,16 +1173,20 @@ private struct ShortcutRow: View {
     }
 
     private func startRecording() {
-        isRecording = true
+        viewModel.setRecordingShortcut(action.id)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             defer { stopRecording() }
             // Escape alone cancels without changing the binding.
             if event.keyCode == 53, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
                 return nil
             }
-            if let combo = Self.combo(for: event) {
-                var shortcuts = viewModel.settings.shortcuts
-                shortcuts[action.id] = combo
+            // Delete or Forward Delete alone turns the shortcut off.
+            if [51, 117].contains(event.keyCode), event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+                viewModel.update { $0.shortcuts[action.id] = "" }
+                return nil
+            }
+            if let combo = Self.combo(for: event),
+               let shortcuts = Shortcuts.assigning(combo, to: action.id, in: viewModel.settings.shortcuts) {
                 viewModel.update { $0.shortcuts = shortcuts }
             }
             return nil // swallow so a captured key never types/beeps elsewhere
@@ -1138,7 +1194,11 @@ private struct ShortcutRow: View {
     }
 
     private func stopRecording() {
-        isRecording = false
+        removeMonitor()
+        if isRecording { viewModel.setRecordingShortcut(nil) }
+    }
+
+    private func removeMonitor() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
     }
@@ -1182,8 +1242,11 @@ private struct ShortcutRow: View {
             }
             if let name { return (mods + [name]).joined(separator: "+") }
         }
-        guard let chars = event.charactersIgnoringModifiers, let first = chars.first else { return nil }
+        // Not charactersIgnoringModifiers: that one still applies Shift, so
+        // ⌥⇧, came out as "<" and ⌥⇧1 as "!", neither of which can be bound.
+        guard let chars = event.characters(byApplyingModifiers: []), let first = chars.first else { return nil }
         if first == " " { return (mods + ["Space"]).joined(separator: "+") }
-        return (mods + [String(first)]).joined(separator: "+")
+        guard let name = GlobalShortcutManager.keyName(character: String(first), keyCode: event.keyCode) else { return nil }
+        return (mods + [name]).joined(separator: "+")
     }
 }

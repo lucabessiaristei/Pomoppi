@@ -72,6 +72,22 @@ final class SessionLoggerTests: XCTestCase {
         XCTAssertEqual(readSessions(at: dir).count, 2)
     }
 
+    func testAnUnreadableLogIsMovedAsideNotOverwritten() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let log = dir.appendingPathComponent("sessions.json")
+        let logger = SessionLogger(getSettings: { PomoppiSettings.defaults }, storageDir: dir)
+
+        for damaged in ["{ damaged one", "{ damaged two"] {
+            try damaged.write(to: log, atomically: true, encoding: .utf8)
+            await logger.logSession(makeEntry())
+            XCTAssertEqual(readSessions(at: dir).count, 1)
+        }
+        XCTAssertEqual(try String(contentsOf: log.appendingPathExtension("bak"), encoding: .utf8), "{ damaged one")
+        XCTAssertEqual(try String(contentsOf: log.appendingPathExtension("bak2"), encoding: .utf8), "{ damaged two")
+    }
+
     func testAbortedSessionUsesActualMsForDuration() async {
         let dir = makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

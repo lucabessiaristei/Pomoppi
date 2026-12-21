@@ -19,7 +19,7 @@ public enum Shortcuts {
         ShortcutAction(id: "toggleWidget", label: "Show / hide the widget", hint: "Brings Pomoppi to the front, or tucks it away.", defaultAccelerator: "Alt+Shift+P"),
         ShortcutAction(id: "startPause", label: "Start / pause", hint: "Same as the widget's play button.", defaultAccelerator: "Alt+Shift+Space"),
         ShortcutAction(id: "skip", label: "Skip phase", hint: "Ends the current phase early. No-op while idle.", defaultAccelerator: "Alt+Shift+K"),
-        ShortcutAction(id: "reset", label: "Reset phase", hint: "Puts the current phase back to full. No-op while idle.", defaultAccelerator: "Alt+Shift+R"),
+        ShortcutAction(id: "reset", label: "Reset pomodoro", hint: "Discards the current pomodoro. No-op while idle.", defaultAccelerator: "Alt+Shift+R"),
         ShortcutAction(id: "toggleOnTop", label: "Keep on top", hint: "Toggles whether the widget floats above other windows.", defaultAccelerator: "Alt+Shift+T"),
         ShortcutAction(id: "openSettings", label: "Open settings", hint: "", defaultAccelerator: "Alt+Shift+,"),
     ]
@@ -132,6 +132,19 @@ public enum Shortcuts {
                 claimed.insert(accel)
             }
         }
+        return out
+    }
+
+    // What a recorder saves: `accel` goes to `id`, and any other action that
+    // held it is unbound, so the combo just typed always wins (validate()
+    // alone would keep it on whichever action comes first in the table).
+    // nil when `accel` can't be a global shortcut: nothing should change.
+    public static func assigning(_ accel: String, to id: String, in bindings: [String: String]) -> [String: String]? {
+        let combo = normalize(accel)
+        guard !combo.isEmpty else { return nil }
+        var out = bindings
+        for (other, value) in bindings where other != id && normalize(value) == combo { out[other] = "" }
+        out[id] = combo
         return out
     }
 

@@ -150,7 +150,7 @@ final class SettingsWindow {
     // no MainActor-integrated executor to hop back through).
     private let sessionLogger: SessionLogger
     // Owned by main.swift (the same instance the timer's onPhaseComplete
-    // plays through) — the Sound tab's Play button plays the selected
+    // plays through) — the Alerts tab's Play button plays the selected
     // pack's focus-end sound through it directly.
     private let chimePlayer: ChimePlayer
     // Owned by main.swift (WidgetWindow's own instance) — the Keys tab's
@@ -342,7 +342,7 @@ final class SettingsWindow {
     }
     private var schemeOptions: [SchemeOptionControl] = []
 
-    // The Sound tab's chime picker (Classic/Soft/Bell) — same owner-drawn-
+    // The Alerts tab's chime picker (Classic/Soft/Bell) — same owner-drawn-
     // segmented-button shape as scaleOptions/schemeOptions above, sharing
     // their own drawSegmentedOption for painting rather than a third copy
     // of it; kept as its own array/struct for the same "each group needs
@@ -396,9 +396,14 @@ final class SettingsWindow {
     private var feedbackCopyButton: HWND?
     private var trayClickHintLabel: HWND?
     private var askForTitleCheckbox: HWND?
+    // The controls whose setting can also change from the tray, a shortcut
+    // or the widget while this window is open (settingsChanged).
+    private var alwaysOnTopCheckbox: HWND?
+    private var focusLengthUpDown: HWND?
+    private var focusSessionsUpDown: HWND?
     private var languageCombo: HWND?
     private var languageChoices: [String] = []
-    // The Sound tab's chime row label and hint, grayed with the picker
+    // The Alerts tab's chime row label and hint, grayed with the picker
     // while soundEnabled is off (refreshChimeEnabled).
     private var chimeLabel: HWND?
     private var chimeHintLabel: HWND?
@@ -1523,19 +1528,19 @@ final class SettingsWindow {
         var y = Self.rowMargin
 
         y = addSectionHeader(L.t("pomodoro.focus.header"), in: page, y: y, width: rowWidth)
-        addStepper(
+        focusLengthUpDown = addStepper(
             L.t("pomodoro.focus.length.windows"), in: page, value: Int32(settings.focusMinutes),
             min: 1, max: 180, step: 1, y: y
         ) { [settingsStore] newValue in
             settingsStore.update { $0.focusMinutes = Double(newValue) }
-        }
+        }.upDown
         y += Self.rowHeight
-        addStepper(
+        focusSessionsUpDown = addStepper(
             L.t("tray.focusSessions"), in: page, value: Int32(settings.longBreakEvery),
             min: 2, max: 10, step: 1, y: y
         ) { [settingsStore] newValue in
             settingsStore.update { $0.longBreakEvery = Int(newValue) }
-        }
+        }.upDown
         y += Self.rowHeight
         addHint(L.t("pomodoro.focus.footer"), in: page, y: &y, width: rowWidth)
         y += Self.sectionGap
@@ -2233,7 +2238,7 @@ final class SettingsWindow {
         }
     }
 
-    // The Sound tab's chime picker — same owner-drawn segmented shape as
+    // The Alerts tab's chime picker — same owner-drawn segmented shape as
     // addColorSchemePicker just above, over PomoppiSettings.chimeIDs
     // instead of colorSchemeIDs. Built from the array rather than hardcoded
     // (same rule CLAUDE.md gives for the friend/background pickers), so a
@@ -2451,20 +2456,14 @@ final class SettingsWindow {
         var y = Self.rowMargin
 
         y = addSectionHeader(L.t("general.widget.header"), in: page, y: y, width: rowWidth)
-        addCheckbox(
+        alwaysOnTopCheckbox = addCheckbox(
             L.t("general.widget.alwaysOnTop"), in: page, checked: settings.alwaysOnTop,
             x: Self.rowMargin, y: y, width: rowWidth
         ) { [settingsStore] checked in
             settingsStore.update { $0.alwaysOnTop = checked }
         }
         y += Self.rowHeight
-        addCheckbox(
-            L.t("general.widget.raiseOnEnd"), in: page, checked: settings.raiseOnEnd,
-            x: Self.rowMargin, y: y, width: rowWidth
-        ) { [settingsStore] checked in
-            settingsStore.update { $0.raiseOnEnd = checked }
-        }
-        y += Self.rowHeight + Self.sectionGap
+        y += Self.sectionGap
 
         // macOS says "menu bar icon"; Windows has no menu bar, and "tray
         // icon" is what TrayController already calls it — its own
@@ -2701,6 +2700,27 @@ final class SettingsWindow {
         sessionLogger.eraseAllSync()
         settingsStore.reset()
         rebuild()
+        DiaryWindow.shared?.reload()
+    }
+
+    // Called on every settings write (main.swift). Controls bake their value
+    // in at creation, so the few that something else can change are kept
+    // current here; each is only touched when it's really out of date.
+    static func settingsChanged(_ settings: PomoppiSettings) {
+        guard let shared else { return }
+        if let box = shared.alwaysOnTopCheckbox {
+            let shown = SendMessageW(box, UINT(BM_GETCHECK), 0, 0) == BST_CHECKED
+            if shown != settings.alwaysOnTop {
+                SendMessageW(box, UINT(BM_SETCHECK), WPARAM(settings.alwaysOnTop ? BST_CHECKED : BST_UNCHECKED), 0)
+            }
+        }
+        for (upDown, value) in [
+            (shared.focusLengthUpDown, Int32(settings.focusMinutes)),
+            (shared.focusSessionsUpDown, Int32(settings.longBreakEvery)),
+        ] {
+            guard let upDown, Int32(SendMessageW(upDown, UINT(UDM_GETPOS32), 0, 0)) != value else { continue }
+            SendMessageW(upDown, UINT(UDM_SETPOS32), 0, LPARAM(Int(value)))
+        }
     }
 
     // Reused verbatim by the language switch (which has
@@ -2744,6 +2764,9 @@ final class SettingsWindow {
         feedbackCopyButton = nil
         trayClickHintLabel = nil
         askForTitleCheckbox = nil
+        alwaysOnTopCheckbox = nil
+        focusLengthUpDown = nil
+        focusSessionsUpDown = nil
         languageCombo = nil
         languageChoices = []
         chimeLabel = nil
@@ -2763,10 +2786,11 @@ final class SettingsWindow {
         applyTheme()
     }
 
-    // Mirrors macOS's SoundTab: a Chime section (toggle, picker — selecting
+    // Mirrors macOS's AlertsTab: a Chime section (toggle, picker — selecting
     // an option previews it, no separate Play/Test button) and a Ring
     // section. ringSeconds governs the visual ring only, never audio
-    // (SPEC.md §4), so it stays enabled regardless of the checkbox.
+    // (SPEC.md §4), so it stays enabled regardless of the checkbox. Then
+    // the widget coming forward at the end of a phase.
     private func buildSoundTab(page: HWND, width: Int32) {
         let settings = settingsStore.get()
         let rowWidth = width - 2 * Self.rowMargin
@@ -2796,6 +2820,15 @@ final class SettingsWindow {
         }
         y += Self.rowHeight
         addHint(L.t("sound.ring.footer"), in: page, y: &y, width: rowWidth)
+        y += Self.sectionGap
+
+        y = addSectionHeader(L.t("general.widget.header"), in: page, y: y, width: rowWidth)
+        addCheckbox(
+            L.t("general.widget.raiseOnEnd"), in: page, checked: settings.raiseOnEnd,
+            x: Self.rowMargin, y: y, width: rowWidth
+        ) { [settingsStore] checked in
+            settingsStore.update { $0.raiseOnEnd = checked }
+        }
     }
 
     // The chime picker only matters while soundEnabled is on. The Ring
@@ -3412,8 +3445,12 @@ final class SettingsWindow {
             stopRecording()
             return
         }
-        if !mods.isEmpty, let keyName = Self.virtualKeyNames[vk] {
-            settingsStore.update { $0.shortcuts[actionID] = (mods + [keyName]).joined(separator: "+") }
+        if mods.isEmpty, vk == VK_DELETE || vk == VK_BACK {
+            // Delete or Backspace alone turns the shortcut off.
+            settingsStore.update { $0.shortcuts[actionID] = "" }
+        } else if !mods.isEmpty, let keyName = Self.virtualKeyNames[vk],
+                  let shortcuts = Shortcuts.assigning((mods + [keyName]).joined(separator: "+"), to: actionID, in: settingsStore.get().shortcuts) {
+            settingsStore.update { $0.shortcuts = shortcuts }
         }
         stopRecording()
     }

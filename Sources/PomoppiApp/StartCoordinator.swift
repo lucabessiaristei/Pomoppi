@@ -16,8 +16,18 @@ enum StartCoordinator {
     // threaded through each of them.
     static var sessionLogger: SessionLogger?
 
+    // The prompt is modal but hotkeys still fire under it: a second start
+    // must not stack a second prompt.
+    private static var isPrompting = false
+
     static func requestStart(timer: PomodoroTimer, settingsStore: SettingsStore) {
+        guard !isPrompting else { return }
+        // Start during the ring moves on to the next phase first. Auto-start
+        // may already have set that running, and after a long break it's idle,
+        // where a new pomodoro asks for its title like any other.
+        if timer.getState().ringing { timer.dismissRing() }
         let state = timer.getState()
+        guard !state.running else { return }
         guard state.phase == .idle, timer.getTask().isEmpty else {
             timer.start()
             return
@@ -29,6 +39,8 @@ enum StartCoordinator {
             return
         }
 
+        isPrompting = true
+        defer { isPrompting = false }
         if case .started(let task) = promptForTaskName() {
             if !task.isEmpty { timer.setTask(task) }
             timer.start()

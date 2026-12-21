@@ -119,7 +119,7 @@ final class TrayController {
             // pattern as macOS's handleClick).
             let reversed = window.settingsStore.get().reverseTrayClick
             if isRightClick == reversed {
-                window.setVisible(true)
+                window.raise()
             } else {
                 showMenu()
             }

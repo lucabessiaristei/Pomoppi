@@ -235,6 +235,17 @@ final class TimerTests: XCTestCase {
         XCTAssertTrue(afterRing.running, "autoStartBreaks is true by default")
     }
 
+    func testAPhaseThatEndedDuringSleepIsLoggedAtItsRealEnd() {
+        var current = Date(timeIntervalSince1970: 0)
+        let timer = PomodoroTimer(settingsGetter: { self.defaultSettings() }, now: { current })
+        var ended: Date?
+        timer.onPhaseComplete = { ended = $0.endedAt }
+        timer.start()
+        current = current.addingTimeInterval(3 * 3600)
+        timer.tick()
+        XCTAssertEqual(ended, Date(timeIntervalSince1970: 25 * 60))
+    }
+
     func testDayRolloverResetsCompletedToday() {
         var current = Date(timeIntervalSince1970: 0)
         let timer = PomodoroTimer(settingsGetter: { self.defaultSettings() }, now: { current })

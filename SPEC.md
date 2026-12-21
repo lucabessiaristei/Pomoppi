@@ -52,10 +52,10 @@ not a plan.
 |---|---|---|
 | Tray click mapping | Left-click raises the widget, right-click opens the menu (§9), the standard convention as of Phase W2b — a `reverseTrayClick` toggle restores the original left=menu/right=raise mapping | Same convention, same `reverseTrayClick` setting, read at click time (Phase W4) |
 | Tray clock | `tray.setTitle`, live `mm:ss` text next to the menu-bar icon, monospaced digits (§9) | No text slot in the notification area — the live `mm:ss` moves to a hover tooltip instead (Phase W4) |
-| Settings chrome | SwiftUI `Settings` scene, standard titled, resizable window, native tab control, 7 tabs: General/Pomodoro/Appearance/Shortcuts/Sound/Diary/Pomoppi | `SysTabControl32` in a titled, user-resizable (`WS_THICKFRAME`) window: fixed minimum width 560, free height down to 240 (opens at 680, clamped to the screen) since every page scrolls with a native `WS_VSCROLL` bar; bold section headers, labels on the left and each labeled row's control flush with the right edge (following it on resize), standing in for `Form`'s grouped sections; same 7 tabs in the same order, same `SettingsStore`/validation — not a pixel match (Phase W6/W7) |
+| Settings chrome | SwiftUI `Settings` scene, standard titled, resizable window, native tab control, 7 tabs: General/Pomodoro/Appearance/Shortcuts/Alerts/Diary/Pomoppi | `SysTabControl32` in a titled, user-resizable (`WS_THICKFRAME`) window: fixed minimum width 560, free height down to 240 (opens at 680, clamped to the screen) since every page scrolls with a native `WS_VSCROLL` bar; bold section headers, labels on the left and each labeled row's control flush with the right edge (following it on resize), standing in for `Form`'s grouped sections; same 7 tabs in the same order, same `SettingsStore`/validation — not a pixel match (Phase W6/W7) |
 | Shortcut display text | Glyphs via `Shortcuts.display()`, e.g. `Alt+Shift+P` → `⌥⇧P` | Plain text via `Shortcuts.displayWindows()`, e.g. `Alt+Shift+P` (unchanged — Windows' own accelerator strings are already this shape) (Phase W5) |
 | Storage path | Real bundle: `~/Library/Application Support/Pomoppi/settings.json`; loose dev binary: `.dev-app-support/settings.json` (see `AppDelegate.storageDir()`) | `%APPDATA%\Pomoppi\settings.json`, via `SHGetKnownFolderPath(FOLDERID_RoamingAppData)` (`AppStorage.swift`, Phase W3) |
-| Launch-at-login mechanism | `SMAppService.mainApp` (macOS 13+), only meaningful from a real installed `.app` bundle (see `LoginItem.swift`) | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` registry value (`LoginItem.swift`, Phase W5) |
+| Launch-at-login mechanism | `SMAppService.mainApp` (macOS 13+), only meaningful from a real installed `.app` bundle; also clears any classic "Open at Login" item for this app (see `LoginItem.swift`) | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` registry value (`LoginItem.swift`, Phase W5) |
 | Title prompt | `NSAlert` via `StartCoordinator.swift`, shown when `loggingEnabled` and `askForTaskName` are both on (§5); always Pomoppi's icon | Win32 modal via `TaskPromptDialog.swift`, same gate and behavior — part of the settings overhaul's Part B |
 | Chime playback | `AVAudioPlayer(data:)` (`ChimePlayer.swift`), one persistent player per pack+sound, built from `GeneratedSounds` via `WAVFile` (§4) | Direct `waveOut` (`ChimePlayer.swift`), one `WAVEFORMATEX` device opened for the process's life and one reused `WAVEHDR`, the raw PCM held in a never-freed buffer per pack+sound (§4) |
 | SVG snapshot | **None.** Dropped in the native rewrite, and its `snapshot` shortcut id with it (§14) | Same |
@@ -399,7 +399,7 @@ raw PCM is played directly with `waveOut` against a single `WAVEFORMATEX`
 opened once for the process's life — no WAV header involved, since
 `waveOut` already knows the format out of band, and only one `WAVEHDR` is
 ever outstanding so a new play always cuts the previous one off. See
-`ChimePlayer.swift`, one per platform. The Sound tab's Chime picker
+`ChimePlayer.swift`, one per platform. The Alerts tab's Chime picker
 (Pomodoro-tab-style segmented control on macOS, individually-clickable
 segmented buttons on Windows, both built from `chimeIDs`) plays the
 selected pack's focus-end sound immediately on selection — "tap it, hear
@@ -474,7 +474,13 @@ resource loads `assets/pomoppi.ico`.
 
 Timing is **wall-clock based**, not tick-accumulated: store `endsAt`
 (epoch ms) and derive `remainingMs = endsAt - Date.now()`. On pause store
-`remainingMs` and clear `endsAt`. This must stay correct across sleep/wake.
+`remainingMs` and clear `endsAt`. This must stay correct across sleep/wake: a
+phase that ran out while asleep completes on the first tick after waking and is
+logged as ended at its own `endsAt`, not at the wake.
+
+Start **during the ring** moves on to the next phase and leaves it running,
+from the button, the tray and the shortcut alike; after a long break that's a
+new pomodoro, so the title prompt applies.
 
 ## 6. IPC contract `[legacy]`
 
@@ -617,6 +623,17 @@ black-on-white — see section 1.
 
 ### Launch at login `[divergent]`
 
+**macOS, as built** (`LoginItem.swift`): `SMAppService.mainApp`, no fallback
+tier. macOS also keeps the older, separate list of classic "Open at Login"
+items, which `SMAppService` neither reports nor removes; the Electron app
+wrote one there, and it kept opening Pomoppi with the setting off. So applying
+the setting also removes this app's classic item (`LSSharedFileList`,
+deprecated but the only permission-free way): off is really off, on is one
+registration. The preference is re-applied on every launch, so an item added
+by hand in System Settings while the setting is off is removed too. The
+checkbox then shows what macOS ended up with, and says so when System Settings
+is blocking it. The Electron-era text below is history.
+
 The mechanism differs completely per platform (see §0b's parity ledger for
 the one-line version): macOS uses `SMAppService.mainApp`, real only from an
 installed `.app` bundle, with the two-tier Login-Items-then-LaunchAgent
@@ -678,7 +695,7 @@ never a child of the job and booting out cannot kill it.
 The form is **tabbed**, one panel per group, and every setting has one flat,
 visible home inside its tab — true on both platforms, same
 `SettingsStore`, same validation, not reimplemented per platform. Seven
-tabs, left to right: **General, Pomodoro, Appearance, Shortcuts, Sound, Diary, Pomoppi**. (Pomoppi, added after 0.5.0, holds the app-level things: version and what's new, updates, transfer, data folder, reset; its macOS icon is the menu-bar Pomoppi sprite, `trayFrames[0]`, drawn as a template image at 1pt per sprite pixel, centered on its drawn pixels and filled as one path so no seams show.) **Terms are fixed**: a *pomodoro* is the whole cycle, a *focus session* (or *focus*) and a *break* are its phases; UI copy never says a bare "session". (Shortcuts was "Keys" until 2026-09-24: "Keys" didn't translate; its sections no longer repeat the word.) **UI copy never ends a sentence with a period** (2026-09-24): hints, statuses, confirmations and prompts alike; a string that needs two clauses joins them with a comma or colon instead. (Pomodoro was "Rhythm" until 2026-09-24; its macOS icon is SF Symbol `timer` until a pixel tomato replaces it.)
+tabs, left to right: **General, Pomodoro, Appearance, Shortcuts, Alerts, Diary, Pomoppi**. (Alerts was "Sound" until 2026-12-21: it now holds everything that happens when a phase ends, chime, ring and the widget coming forward, instead of splitting it with General.) (Pomoppi, added after 0.5.0, holds the app-level things: version and what's new, updates, transfer, data folder, reset; its macOS icon is the menu-bar Pomoppi sprite, `trayFrames[0]`, drawn as a template image at 1pt per sprite pixel, centered on its drawn pixels and filled as one path so no seams show.) **Terms are fixed**: a *pomodoro* is the whole cycle, a *focus session* (or *focus*) and a *break* are its phases; UI copy never says a bare "session". (Shortcuts was "Keys" until 2026-09-24: "Keys" didn't translate; its sections no longer repeat the word.) **UI copy never ends a sentence with a period** (2026-09-24): hints, statuses, confirmations and prompts alike; a string that needs two clauses joins them with a comma or colon instead. (Pomodoro was "Rhythm" until 2026-09-24; its macOS icon is SF Symbol `timer` until a pixel tomato replaces it.)
 `General` is `Window` renamed and moved first — `Window` was a grab-bag
 naming only its first section (widget layering + tray clicks + startup +
 updates + reset), and once it also holds Color scheme, "General" is what
@@ -688,9 +705,9 @@ what a brand-new install opens on.
 
 | Tab | Section | Controls | Hint footer |
 |---|---|---|---|
-| **General** | Widget | Keep the widget on top of other windows; Pop to the front when a focus or break ends | — |
+| **General** | Widget | Keep the widget on top of other windows | — |
 | | Menu bar icon *(Windows: Tray icon)* | Swap the menu bar icon's left and right clicks | live: "Left-click raises the widget, right-click opens the menu" / swapped |
-| | Startup | Open Pomoppi when I log in; Start without showing the widget | "“Start hidden” applies from the next launch" |
+| | Startup | Open Pomoppi when I log in (macOS: a line with **Open Login Items…** under it while System Settings blocks it); Start without showing the widget | "“Start without showing the widget” applies from the next launch" |
 | | Color scheme | Mode: Auto / Light / Dark (segmented) | "Pomoppi's own windows only, widget colors are in Appearance" |
 | | Language | App language: "System (<its name>)" then each language in its own name (English, Deutsch, Español, Français, Italiano); `language` setting. macOS relabels the window live; Windows (a drop-down list) rebuilds it on the same tab | — |
 | **Pomodoro** | Focus | Length; **Focus sessions** (2..10; persisted as `longBreakEvery`, same key as before, so existing values carry over) | "A short break after each session and a long break at the end, or set the length from the widget's clock" |
@@ -698,11 +715,12 @@ what a brand-new install opens on.
 | | Auto-start | Start breaks automatically; Start the next focus automatically | — |
 | **Appearance** | Roommate / Window edge / Background / Theme | card pickers; 12 theme presets, one row on macOS, two rows of 6 on Windows (B/W, Cocoa, Sakura, Lavender, Mint, Peach, Pine, Midnight, OLED, Amber, Cherry, LCD Green) + Ink / Paper | — |
 | | Size & transparency | Size (segmented); Opacity | — |
-| **Shortcuts** | From any app | one recorder row per action | "Click one, then press a new combo that includes a modifier" |
+| **Shortcuts** | From any app | one recorder row per action | "Click one, then press a new combo that includes a modifier, or Delete to turn it off" |
 | | | **Restore Defaults** | — |
 | | In the widget | static key list | — |
-| **Sound** | Chime | Play a chime when a focus or break ends; Chime picker (disabled while the chime is off) | "Click a chime to hear it" |
+| **Alerts** | Chime | Play a chime when a focus or break ends; Chime picker (disabled while the chime is off) | "Click a chime to hear it" |
 | | Ring | ring length (always enabled: the ring is visual) | "Visual only, so it rings even with the chime off" |
+| | Widget | Pop to the front when a focus or break ends (`raiseOnEnd`) | — |
 | **Diary** | Pomodoro history | Record every pomodoro; Ask for a title when a pomodoro starts (`askForTaskName`, disabled while not recording); Pomodoros recorded: N (size); **Erase History…** | "Stored only on this computer" |
 | | Export | Full log → Export…; Diary archive → Export… (each with a one-line hint under its label, one shared status line) | — |
 | | Sync to folder | Diary folder; Choose…; Sync Now | "Pomoppi keeps these files up to date, edits inside them are overwritten" |
@@ -887,6 +905,10 @@ empty; the diary folder (§8b) keeps whatever day files it already has
 deletes one). Restoring `sessions.json` from an older backup, or moving
 to a new machine and pointing at the same diary folder, works the same
 way: sync regenerates every day the log covers.
+
+**A damaged log is never overwritten.** If `sessions.json` exists but can't be
+read, the next write that adds to it first moves it to `sessions.json.bak`
+(`.bak2`, … if taken) and starts a new one.
 
 **What this replaced**: Electron/the original Swift rewrite wrote directly
 to an Obsidian daily note (`<vaultPath>/<dailyNoteFolder>/<date>.md`,
@@ -1245,8 +1267,11 @@ trade — the alternative is ripping the user out of their film.
 **R3 — Bringing it forward.** One function, `raiseWidget()`, serving every
 caller — the tray right-click, the tray's Show item, `raiseOnEnd`, and
 `second-instance`: show if hidden → `moveTop()` → `app.focus({ steal: true })`
-→ focus the window. Unconditional, no flags, no per-caller variants, **no
-temporary level change and no timer**.
+→ focus the window. **No temporary level change and no timer**. One variant
+(2026-12-21): `raiseOnEnd` shows the widget and orders it front but **never
+takes the keyboard** (`raise(takingFocus: false)`), because nobody asked for it
+at that moment and a key typed for another app would land on the widget, where
+`R` now discards the whole pomodoro and `S` skips the phase.
 
 **Fades** (2026-09-24, both platforms). Showing the widget (launch, tray,
 the toggle shortcut) fades in over ~180 ms, eased out; hiding (tray,
@@ -1263,10 +1288,10 @@ read "shown" (showing or fading in), not "the window is on screen".
 `app.focus({ steal: true })` is app-level activation; a window-level `focus()`
 alone does not activate an accessory app while another app is frontmost.
 Activating **does** pull the user out of a full-screen Space and **can** take
-the keyboard mid-sentence. Both are intended: this is an alarm. The comsplotchyt
+the keyboard mid-sentence, so only raises the user asked for (tray, shortcut,
+launch) do it. The comsplotchyt
 that led here was the widget *constantly overlapping* full-screen apps, which
-R2 fixes — not the interruption itself, which is the point of a timer going
-off.
+R2 fixes.
 
 With `alwaysOnTop` off the widget will sit behind the frontmost window — on a
 Space switch and at every other time, because that is what the setting means.
@@ -1466,7 +1491,7 @@ rendering with a real click-to-record UI on both platforms — see §7).
 | `toggleWidget` | show / hide the widget | `⌥⇧P` |
 | `startPause` | start, or pause | `⌥⇧Space` |
 | `skip` | skip the phase | `⌥⇧K` |
-| `reset` | reset the phase | `⌥⇧R` |
+| `reset` | discard the pomodoro (§5) | `⌥⇧R` |
 | `toggleOnTop` | flip `alwaysOnTop` | `⌥⇧T` |
 | `openSettings` | open the settings window | `⌥⇧,` |
 
@@ -1491,7 +1516,12 @@ Normalisation, in `shortcuts.normalize`:
   as a missing key, which falls back to the default.
 - Two actions cannot hold the same combo. Walking the table in order, the first
   claimant keeps it and the later one is cleared to `''` — clamp rather than
-  reject, the same rule the rest of §7 follows.
+  reject, the same rule the rest of §7 follows. That is for a settings file:
+  the recorder goes through `Shortcuts.assigning`, where the combo just typed
+  wins and the action that held it is unbound.
+- While a row records, every global hotkey is unregistered on both platforms
+  (a live one would fire instead of being typed), and Delete or Backspace
+  alone unbinds the action. macOS records the key's unshifted character.
 
 Registration is in `main.js`: `unregisterAll` then re-register the whole set,
 run at startup and again only when the `shortcuts` object actually changed —
@@ -1628,8 +1658,9 @@ platforms; a separate "Reset Pomoppi…" button lives in that tab's own
 "Reset" section (wipes the storage dir after confirming — the in-app answer
 to "fresh install," see §8's reinstall/upgrade semantics). "failed" on a
 check is only reachable through an explicit manual check; a background
-check's own failure stays silent, folded into "no update" the same way a
-404 ("no releases yet") already is. So is a newer release that doesn't yet
+check's own failure stays silent and leaves the last result as it was, so an
+update already on offer doesn't disappear offline; a 404 ("no releases yet")
+is "no update". So is a newer release that doesn't yet
 carry this platform's installer (published, CI still uploading): an update
 is only ever offered when there's something to install, and until then the
 row keeps its Check button to look again.
@@ -1680,6 +1711,12 @@ Update opens Settings on the Pomoppi tab (as the tray item does) and starts
 the update; on Windows a copy Inno didn't install shows **Open release
 page** instead and opens it. macOS uses an `NSAlert` with the app icon;
 Windows uses `TaskDialogIndirect` (`UpdateAlert.swift`).
+
+**Settings banner (macOS).** While an update is on offer and not under way,
+every Settings tab but Pomoppi shows a strip on top: "Pomoppi `<tag>` is
+available", What's new, **Later** (hidden until the next launch) and
+**Update** (switches to the Pomoppi tab and starts it, with the confirmation
+below). Windows doesn't have it yet (`BACKLOG.md`).
 
 If a focus or break is running, Update confirms first ("A session is in
 progress. Pomoppi will close to finish updating."), since a session cut

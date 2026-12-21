@@ -46,6 +46,18 @@ final class ShortcutsTests: XCTestCase {
         XCTAssertEqual(result["startPause"], "")
     }
 
+    func testAssigningTakesTheComboFromWhicheverActionHeldIt() {
+        let result = Shortcuts.assigning("shift+alt+p", to: "openSettings", in: Shortcuts.defaults)
+        XCTAssertEqual(result?["openSettings"], "Alt+Shift+P")
+        XCTAssertEqual(result?["toggleWidget"], "")
+        XCTAssertEqual(result?["skip"], Shortcuts.defaults["skip"])
+    }
+
+    func testAssigningRefusesAComboThatCantBeBound() {
+        XCTAssertNil(Shortcuts.assigning("Alt+Shift+!", to: "skip", in: Shortcuts.defaults))
+        XCTAssertNil(Shortcuts.assigning("P", to: "skip", in: Shortcuts.defaults))
+    }
+
     func testDisplayWindowsRendersTheNormalizedAcceleratorAsIs() {
         XCTAssertEqual(Shortcuts.displayWindows("Alt+Shift+P"), "Alt+Shift+P")
     }

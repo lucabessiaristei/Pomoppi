@@ -380,12 +380,15 @@ public final class PomodoroTimer {
     private func completePhase(_ nowTs: Date) {
         let finishedPhase = phase
         let startedAt = phaseStartedAt ?? nowTs
+        // When the phase really ran out, not when we noticed: after a sleep
+        // the first tick can come hours later.
+        let endedAt = min(endsAt ?? nowTs, nowTs)
 
         running = false
         endsAt = nil
         remainingMs = 0
 
-        emitPhaseComplete(event(startedAt: startedAt, endedAt: nowTs, actualMs: totalMs, completed: true))
+        emitPhaseComplete(event(startedAt: startedAt, endedAt: endedAt, actualMs: totalMs, completed: true))
 
         let settings = getSettings()
         let nextPhase: Phase

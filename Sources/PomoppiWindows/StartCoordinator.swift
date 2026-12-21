@@ -20,7 +20,12 @@ enum StartCoordinator {
     // case can assign it the same way a plain timer.start() call already
     // did.
     static func requestStart(timer: PomodoroTimer, settingsStore: SettingsStore, owner: HWND) -> TimerState {
+        // Start during the ring moves on to the next phase first. Auto-start
+        // may already have set that running, and after a long break it's idle,
+        // where a new pomodoro asks for its title like any other.
+        if timer.getState().ringing { timer.dismissRing() }
         let state = timer.getState()
+        guard !state.running else { return state }
         guard state.phase == .idle, timer.getTask().isEmpty else {
             return timer.start()
         }

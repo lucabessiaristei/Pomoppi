@@ -19,13 +19,13 @@ final class ChimePlayer {
     private var players: [String: AVAudioPlayer] = [:]
 
     // The one player last started by play(), so a fast switch between two
-    // different chimes (the Sound tab's picker now previews on every
+    // different chimes (the Alerts tab's picker now previews on every
     // selection, see SPEC.md §4) stops the previous pack's sound instead of
     // layering both — each cached AVAudioPlayer only ever stops itself.
     private var lastStarted: AVAudioPlayer?
 
     // Builds and prepares every chime's players up front, which also wakes
-    // the audio output: done lazily, the first preview in the Sound tab
+    // the audio output: done lazily, the first preview in the Alerts tab
     // stalled a second or two before any sound came out.
     func prewarm() {
         for id in PomoppiSettings.chimeIDs {

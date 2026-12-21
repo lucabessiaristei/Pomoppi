@@ -148,18 +148,35 @@ final class WidgetWindow {
     // Single show/hide entry point (startup, tray, toggle shortcut, the
     // Escape key). Showing fades in from wherever the fade is; hiding fades
     // out and only then hides the window, on the frame tick.
-    func setVisible(_ visible: Bool) {
+    func setVisible(_ visible: Bool, activating: Bool = true) {
         if visible {
             isShown = true
             onFadedOut = nil
             if !IsWindowVisible(hwnd) {
                 fade = 0
                 renderFrame() // push a transparent frame before showing, no flash
-                ShowWindow(hwnd, SW_SHOW)
+                ShowWindow(hwnd, activating ? SW_SHOW : SW_SHOWNOACTIVATE)
             }
         } else {
             isShown = false
         }
+    }
+
+    // Brings the widget forward: shows it if hidden, else puts it back above
+    // the other windows. `takingFocus: false` is raiseOnEnd's (SPEC.md §9b):
+    // a key typed for another app would land on the widget, where R discards
+    // the pomodoro and S skips the phase.
+    func raise(takingFocus: Bool = true) {
+        setVisible(true, activating: takingFocus)
+        // Windows ignores HWND_TOP from a background process; topmost and
+        // straight back leaves the window above every normal one. Not a level
+        // change: appliedAlwaysOnTop's state is what it ends on.
+        let flags = UINT(SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+        SetWindowPos(hwnd, Self.hwndTopmost, 0, 0, 0, 0, flags)
+        if appliedAlwaysOnTop != true {
+            SetWindowPos(hwnd, Self.hwndNotopmost, 0, 0, 0, 0, flags)
+        }
+        if takingFocus { SetForegroundWindow(hwnd) }
     }
 
     // Tray Quit: fade out, then destroy (WM_DESTROY posts the quit).

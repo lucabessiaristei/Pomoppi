@@ -81,7 +81,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         settingsViewModel?.openDiary = { [unowned self] in self.showDiaryWindow() }
         transferWindowController = TransferWindowController(viewModel: settingsViewModel!)
         settingsViewModel?.openTransfer = { [unowned self] in self.transferWindowController.show() }
-        settingsViewModel?.onLogImported = { [unowned self] in self.historyChanged() }
+        settingsViewModel?.onLogChanged = { [unowned self] in self.historyChanged() }
+        settingsViewModel?.suspendGlobalShortcuts = { [unowned self] suspended in
+            self.shortcutsSuspended = suspended
+            self.appliedShortcutsKey = nil
+            self.registerGlobalShortcuts()
+        }
         timer.onPhaseComplete = { [unowned self] event in
             Task {
                 await self.sessionLogger.logSession(event)
@@ -96,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             if event.completed, settings.soundEnabled {
                 self.chimePlayer.play(chime: settings.chime, focusEnd: event.phase == .focus)
             }
+            if event.completed, settings.raiseOnEnd { self.widgetWindow.raise(takingFocus: false) }
         }
         timer.onPomodoroDiscarded = { [unowned self] start in
             Task {
@@ -126,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // exactly one thing that applies them once rather than continuously.
         settingsStore.onChange = { [unowned self] settings in
             L.apply(setting: settings.language)
+            self.settingsViewModel?.settingsChanged(settings)
             self.widgetWindow.applyExternalSettingsChange(settings)
             self.registerGlobalShortcuts()
             self.applyLoginItemIfNeeded(settings)
@@ -241,6 +248,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     // re-registering six hotkeys on every settings write that has nothing
     // to do with shortcuts would needlessly churn it (same reasoning as
     // WidgetWindow's idempotent always-on-top setter).
+    //
+    // Nothing is registered while the Shortcuts tab records a combo: a live
+    // hotkey would fire (reset discards the pomodoro) instead of being typed.
+    private var shortcutsSuspended = false
+
     private func registerGlobalShortcuts() {
         let bindings = settingsStore.get().shortcuts
         let key = Shortcuts.actionIDs.map { "\($0)=\(bindings[$0] ?? "")" }.joined(separator: "|")
@@ -249,6 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
         let manager = GlobalShortcutManager.shared
         manager.unregisterAll()
+        guard !shortcutsSuspended else { return }
         for id in Shortcuts.actionIDs {
             guard let accel = bindings[id], !accel.isEmpty, let handler = shortcutHandlers[id] else { continue }
             manager.register(id: id, accelerator: accel, handler: handler)
@@ -260,7 +273,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private func applyLoginItemIfNeeded(_ settings: PomoppiSettings) {
         guard appliedLaunchAtLogin != settings.launchAtLogin else { return }
         appliedLaunchAtLogin = settings.launchAtLogin
-        _ = LoginItem.apply(enabled: settings.launchAtLogin)
+        guard LoginItem.isAvailable else { return }
+        let status = LoginItem.apply(enabled: settings.launchAtLogin)
+        settingsViewModel?.loginItemNeedsApproval = settings.launchAtLogin && status == .needsApproval
+        // The checkbox never claims something macOS refused (SPEC.md §7).
+        let actual = status != .off
+        if status != .needsApproval, actual != settings.launchAtLogin {
+            appliedLaunchAtLogin = actual
+            settingsStore.update { $0.launchAtLogin = actual }
+        }
     }
 
     // -- update checking --------------------------------------------------

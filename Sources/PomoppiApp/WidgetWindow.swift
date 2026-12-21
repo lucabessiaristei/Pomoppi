@@ -114,13 +114,19 @@ final class WidgetWindow: NSWindow {
     // raise is not sticky by design. Fades in from wherever the alpha is:
     // 0 when hidden, the current value mid-fade, so raising an already
     // visible widget (raiseOnEnd) never blinks.
-    func raise() {
+    //
+    // `takingFocus: false` is raiseOnEnd's: nobody asked for the widget at
+    // that moment, and a key typed for another app would land on it, where R
+    // discards the pomodoro and S skips the phase.
+    func raise(takingFocus: Bool = true) {
         if !isVisible { alphaValue = 0 }
         isShown = true
         orderFrontRegardless()
-        NSApp.activate(ignoringOtherApps: true)
-        makeKey()
-        makeFirstResponder(pixelView)
+        if takingFocus {
+            NSApp.activate(ignoringOtherApps: true)
+            makeKey()
+            makeFirstResponder(pixelView)
+        }
         fade(to: settingsOpacity, duration: Self.fadeInDuration, easeOut: true, completion: nil)
     }
 

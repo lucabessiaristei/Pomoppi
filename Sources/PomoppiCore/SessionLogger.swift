@@ -146,7 +146,7 @@ public actor SessionLogger {
             timeZone: calendar.timeZone.identifier,
             appVersion: pomoppiVersion, friend: settings.friend)
 
-        var file = readFile() ?? .empty
+        var file = readFileForAppending()
         file.sessions.append(entry)
         return writeFile(file)
     }
@@ -245,7 +245,7 @@ public actor SessionLogger {
     // the same entries twice changes nothing. Not an automatic removal.
     @discardableResult
     public func mergeImported(_ entries: [SessionLogEntry]) async -> (addedPomodoros: Int, addedEntries: Int) {
-        var file = readFile() ?? .empty
+        var file = readFileForAppending()
         let preview = Self.previewImport(entries, into: file.sessions)
         guard preview.newEntries > 0 else { return (0, 0) }
         let have = Set(file.sessions.compactMap { $0.pomodoroStart.map(pomodoroKey) })
@@ -334,6 +334,23 @@ public actor SessionLogger {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try? decoder.decode(SessionLogFile.self, from: data)
+    }
+
+    // For the calls that add to the log: a file that exists but can't be read
+    // is moved aside to sessions.json.bak (.bak2, … if taken) instead of
+    // being overwritten, so a damaged history can still be recovered.
+    private func readFileForAppending() -> SessionLogFile {
+        if let file = readFile() { return file }
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            var backup = fileURL.appendingPathExtension("bak")
+            var n = 2
+            while FileManager.default.fileExists(atPath: backup.path) {
+                backup = fileURL.appendingPathExtension("bak\(n)")
+                n += 1
+            }
+            try? FileManager.default.moveItem(at: fileURL, to: backup)
+        }
+        return .empty
     }
 
     // Same atomic tmp-then-rename dance as SettingsStore.persistData, and

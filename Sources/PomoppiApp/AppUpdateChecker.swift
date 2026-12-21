@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import PomoppiCore
+import PomoppiStrings
 
 // The macOS side of the update checker: the real
 // URLSession transport UpdateChecker.swift was built against, plus the
@@ -58,6 +59,9 @@ final class AppUpdateChecker: ObservableObject {
         set { installer.onInstallerRunningChange = newValue }
     }
 
+    // The Settings banner's Later: hidden for the rest of this launch.
+    @Published var bannerDismissed = false
+
     private let installer = UpdateInstaller()
 
     private let currentVersion: String
@@ -82,6 +86,22 @@ final class AppUpdateChecker: ObservableObject {
     func startUpdate() {
         guard !installState.isBusy || installState == .installerOpened, let asset = availableAsset else { return }
         installer.start(asset)
+    }
+
+    // startUpdate for a click in Settings. Installing quits Pomoppi (the
+    // pkg's postinstall relaunches it), and a phase cut short is never
+    // logged, so a running session asks first.
+    func requestUpdate() {
+        if isSessionActive() {
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = L.t("updates.sessionActive.title")
+            alert.informativeText = L.t("updates.sessionActive.message")
+            alert.addButton(withTitle: L.t("updates.sessionActive.updateNow"))
+            alert.addButton(withTitle: L.t("common.cancel"))
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        startUpdate()
     }
 
     func cancelUpdate() {
@@ -117,12 +137,18 @@ final class AppUpdateChecker: ObservableObject {
         }
     }
 
-    // The silent path: any fetch failure or unparseable response folds into
-    // .noUpdate via checkForUpdate's own contract, so a background failure
-    // never changes what the tray/settings footer show. Only the first check
-    // after launch may raise the alert, never a 24h recheck.
+    // The silent path: a failed fetch changes nothing, so an update already on
+    // offer doesn't vanish because a later check ran offline. Only the first
+    // check after launch may raise the alert, never a 24h recheck.
     private func runBackgroundCheck(offersLaunchAlert: Bool = false) {
-        UpdateChecker.checkForUpdate(currentVersion: currentVersion, fetch: fetch) { [weak self] result in
+        fetch(UpdateChecker.latestReleaseAPIURL) { [weak self] fetchResult in
+            guard let self, case .success = fetchResult else { return }
+            self.finishBackgroundCheck(fetchResult, offersLaunchAlert: offersLaunchAlert)
+        }
+    }
+
+    private func finishBackgroundCheck(_ fetchResult: Result<Data, Error>, offersLaunchAlert: Bool) {
+        UpdateChecker.checkForUpdate(currentVersion: currentVersion, fetch: { _, replay in replay(fetchResult) }) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.latestResult = result

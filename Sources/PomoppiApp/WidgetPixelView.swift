@@ -278,7 +278,9 @@ final class WidgetPixelView: NSView {
     // -- actions ------------------------------------------------------------------
 
     private func activateButton(_ id: String) {
-        if state.ringing { state = timer.dismissRing() }
+        // Not for play: requestStart handles the ring itself. Dismissing it
+        // here auto-started the next phase, and play then paused it.
+        if state.ringing, id != "play" { state = timer.dismissRing() }
         switch id {
         case "play":
             if state.running {

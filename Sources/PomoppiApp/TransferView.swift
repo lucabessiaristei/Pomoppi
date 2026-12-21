@@ -651,7 +651,7 @@ struct TransferView: View {
                 let added = await viewModel.sessionLogger.mergeImported(sentSessions).addedPomodoros
                 if added > 0 {
                     lines.append(added == 1 ? L.t("transfer.done.pomodoros.one") : L.t("transfer.done.pomodoros.other", added))
-                    viewModel.onLogImported()
+                    viewModel.onLogChanged()
                 }
             }
             if let sentSettings {

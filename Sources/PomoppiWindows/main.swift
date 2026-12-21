@@ -68,6 +68,7 @@ timer.onPhaseComplete = { event in
     if event.completed, settings.soundEnabled {
         chimePlayer.play(chime: settings.chime, focusEnd: event.phase == .focus)
     }
+    if event.completed, settings.raiseOnEnd { widgetWindow.raise(takingFocus: false) }
 }
 timer.onPomodoroDiscarded = { start in
     Task {
@@ -212,6 +213,7 @@ settingsStore.onChange = { settings in
     registerGlobalShortcuts()
     applyLoginItemIfNeeded(settings)
     applyUpdateCheckingIfNeeded(settings)
+    SettingsWindow.settingsChanged(settings)
 }
 
 registerGlobalShortcuts()

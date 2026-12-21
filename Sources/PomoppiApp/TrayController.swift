@@ -116,6 +116,9 @@ final class TrayController: NSObject, NSMenuDelegate {
         let widgetVisible = widgetWindow.isShown
 
         let menu = NSMenu()
+        // Otherwise AppKit enables every item that has an action, and Skip
+        // and Reset never gray out while idle.
+        menu.autoenablesItems = false
 
         // Only present at all when a check has actually resolved to a newer
         // release — no greyed-out "no

@@ -166,12 +166,18 @@ final class AppUpdateChecker {
         }
     }
 
-    // The silent path: any fetch failure or unparseable response folds into
-    // .noUpdate via checkForUpdate's own contract, so a background failure
-    // never changes what the tray/settings footer show. Only the first check
-    // after launch may raise the alert, never a 24h recheck.
+    // The silent path: a failed fetch changes nothing, so an update already on
+    // offer doesn't vanish because a later check ran offline. Only the first
+    // check after launch may raise the alert, never a 24h recheck.
     private func runBackgroundCheck(offersLaunchAlert: Bool = false) {
-        UpdateChecker.checkForUpdate(currentVersion: currentVersion, fetch: fetch) { [weak self] result in
+        fetch(UpdateChecker.latestReleaseAPIURL) { [weak self] fetchResult in
+            guard let self, case .success = fetchResult else { return }
+            self.finishBackgroundCheck(fetchResult, offersLaunchAlert: offersLaunchAlert)
+        }
+    }
+
+    private func finishBackgroundCheck(_ fetchResult: Result<Data, Error>, offersLaunchAlert: Bool) {
+        UpdateChecker.checkForUpdate(currentVersion: currentVersion, fetch: { _, replay in replay(fetchResult) }) { [weak self] result in
             self?.postToMainThread {
                 guard let self else { return }
                 self.latestResult = result

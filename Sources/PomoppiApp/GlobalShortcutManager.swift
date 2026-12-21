@@ -106,6 +106,16 @@ public final class GlobalShortcutManager {
         "F8": 0x64, "F9": 0x65, "F10": 0x6D, "F11": 0x67, "F12": 0x6F,
     ]
 
+    // What a pressed key is called in an accelerator: `character` (the key's
+    // unshifted character) when registering that name binds this same
+    // physical key, else the US name of the key. On a layout like AZERTY the
+    // two differ, and the hotkey has to be the key that was pressed.
+    static func keyName(character: String, keyCode: UInt16) -> String? {
+        let name = character.uppercased()
+        if keyCodes[name] == UInt32(keyCode) { return name }
+        return keyCodes.first { $0.key.count == 1 && $0.value == UInt32(keyCode) }?.key
+    }
+
     static func parse(_ accelerator: String) -> (keyCode: UInt32, modifiers: UInt32)? {
         var parts = accelerator.split(separator: "+").map(String.init)
         guard let keyPart = parts.popLast(), let keyCode = keyCodes[keyPart] else { return nil }

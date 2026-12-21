@@ -6,6 +6,12 @@ gathered from finished plans (the plans themselves are in git history:
 When something here gets picked up, it gets its own plan (or goes straight
 in, if small) and leaves this file.
 
+## Updates
+
+- **Settings update banner on Windows:** macOS shows "Pomoppi vX is
+  available" above every tab (`SPEC.md` §15); Windows only has the launch
+  alert, the tray item and the Updates row.
+
 ## Localization (left over from the localization plan)
 
 All five languages (en, it, es, fr, de) ship and switch live; what's left:
